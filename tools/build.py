@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the small native icon pack without a Gradle or Android Studio dependency."""
 from pathlib import Path
-import os, shutil, subprocess, zipfile, urllib.request, hashlib, secrets, json
+import os, shutil, subprocess, zipfile, urllib.request, hashlib, json, tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,21 +49,21 @@ def toolchain():
 
 def signing():
     private = ROOT / '.signing'
-    private.mkdir(mode=0o700, exist_ok=True)
     password = private / 'password.txt'
     store = private / 'cinedock.p12'
-    if store.exists() and not password.exists():
-        raise RuntimeError('Signing password file is missing; restore it instead of replacing the key.')
-    if not password.exists():
-        descriptor = os.open(password, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, 'w') as file:
-            file.write(secrets.token_urlsafe(36) + '\n')
-    if not store.exists():
-        run([KEYTOOL, '-genkeypair', '-noprompt', '-keystore', store, '-storetype', 'PKCS12',
-             '-storepass:file', password, '-alias', 'cinedock', '-keyalg', 'RSA', '-keysize', '3072',
-             '-validity', '10000', '-dname', 'CN=CineDock,OU=Personal TV Icons,O=Personal'])
-        store.chmod(0o600)
+    if not store.is_file() or not password.is_file():
+        raise RuntimeError('Signing key or password is missing; restore the existing signing materials.')
     return store, password
+
+def same_zip_contents(first, second):
+    try:
+        with zipfile.ZipFile(first) as left, zipfile.ZipFile(second) as right:
+            names = left.namelist()
+            return (len(names) == len(set(names)) and set(names) == set(right.namelist())
+                    and len(right.namelist()) == len(set(right.namelist()))
+                    and all(left.read(name) == right.read(name) for name in names))
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return False
 
 def main():
     tools, platform = toolchain()
@@ -94,11 +94,27 @@ def main():
     dist = ROOT / 'dist'; dist.mkdir(exist_ok=True)
     version = ET.parse(source / 'AndroidManifest.xml').getroot().get('{http://schemas.android.com/apk/res/android}versionName')
     apk = dist / ('CineDock-' + version + '.apk')
-    run([JAVA, '-jar', tools / 'lib/apksigner.jar', 'sign', '--ks', store, '--ks-key-alias', 'cinedock',
-         '--ks-pass', 'file:' + str(password), '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true',
-         '--v3-signing-enabled', 'true', '--out', apk, build / 'aligned.apk'])
-    run([JAVA, '-jar', tools / 'lib/apksigner.jar', 'verify', '--verbose', apk])
-    run([tools / 'zipalign', '-c', '-p', '4', apk])
+    fd, temporary = tempfile.mkstemp(prefix='.cinedock-', suffix='.apk', dir=dist)
+    os.close(fd)
+    try:
+        run([JAVA, '-jar', tools / 'lib/apksigner.jar', 'sign', '--ks', store, '--ks-key-alias', 'cinedock',
+             '--ks-pass', 'file:' + str(password), '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true',
+             '--v3-signing-enabled', 'true', '--out', temporary, build / 'aligned.apk'])
+        run([JAVA, '-jar', tools / 'lib/apksigner.jar', 'verify', '--verbose', temporary])
+        run([tools / 'zipalign', '-c', '-p', '4', temporary])
+        def signer(file):
+            result = subprocess.run([JAVA, '-jar', str(tools / 'lib/apksigner.jar'), 'verify', '--print-certs', str(file)],
+                                    cwd=ROOT, capture_output=True)
+            return result.stdout if result.returncode == 0 else None
+        new_signer = signer(temporary)
+        existing_valid = (apk.exists() and same_zip_contents(apk, temporary) and new_signer is not None
+                          and signer(apk) == new_signer
+                          and subprocess.run([str(tools / 'zipalign'), '-c', '-p', '4', str(apk)],
+                                             cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+        if not existing_valid:
+            os.replace(temporary, apk)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     print('APK ready: ' + str(apk))
 
 if __name__ == '__main__':
