@@ -7,6 +7,13 @@ import struct, zipfile, hashlib, json, re
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app/src/main'
 
+def read_xml(file):
+    """Parse XML strictly, including attribute escaping; never repair malformed input."""
+    try:
+        return ET.parse(file).getroot()
+    except ET.ParseError as error:
+        raise ValueError(f'Invalid XML in {file}: {error}') from error
+
 def main():
     manifest = ET.parse(SOURCE / 'AndroidManifest.xml').getroot()
     version = manifest.get('{http://schemas.android.com/apk/res/android}versionName')
@@ -32,7 +39,7 @@ def main():
         assert data[:8] == b'\x89PNG\r\n\x1a\n'
         assert struct.unpack('>II', data[16:24]) == ((320, 320) if name.startswith('d_') else (400, 225))
         assert data[24:26] == bytes([8, 2]), name  # Opaque RGB, not a padded transparent tile.
-    mapping = ET.parse(SOURCE / 'res/xml/appfilter.xml').getroot()
+    mapping = read_xml(SOURCE / 'res/xml/appfilter.xml')
     manual = set()
     automatic = []
     for item in mapping.findall('item'):
@@ -44,6 +51,7 @@ def main():
     # Projectivy 4.72 enumerates appfilter, ignoring drawable.xml for its own picker.
     assert manual == wanted, 'Projectivy manual catalog is incomplete (including styles and HDMI)'
     assert len(automatic) == len(set(automatic)) == 36
+    read_xml(SOURCE / 'assets/appfilter.xml')
     for file in ['drawable.xml', 'appfilter.xml']:
         assert (SOURCE / 'res/xml' / file).read_bytes() == (SOURCE / 'assets' / file).read_bytes()
     assert manifest.findall('uses-permission') == []
