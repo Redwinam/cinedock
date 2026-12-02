@@ -111,7 +111,7 @@ CineDock 是为 [Projectivy Launcher](https://github.com/spocky/miproja1) 制作
 
 Projectivy 4.72 的内置浏览器直接列出全部图片，不会显示映匣自己的样式和背景按钮。按 `a_` 至 `h_` 区分样式（见上方的样式表），名称末尾的 `_v1_2_2` 等后缀表示该图在对应版本更新过；设备图标的名称含 `ps5`、`nintendo_switch`、`xbox`、`gaming_pc_steam`。
 
-直接打开映匣应用，可以用上方的版式按钮和“背景”按钮（普通、光晕、光晕印记）预览全部样式；背景只对横向带字和上下带字有效。预览本身不会修改 Projectivy 的卡片。
+直接打开映匣应用，可以用上方的版式按钮和“背景”按钮（普通、光晕、光晕印记）预览全部样式；背景只对横向带字和上下带字有效。可通过搜索框按名称或资源键筛选入口；预览本身不会修改 Projectivy 的卡片。
 
 ### 批量应用
 
@@ -200,7 +200,7 @@ tests/                            # 独立 Android 兼容性检查应用
 
 ## 验证
 
-构建过程校验 APK 签名与对齐。`tools/verify_bundle.py` 检查图片数量、尺寸、不透明 RGB 格式、手动目录、自动映射，以及 APK 内图片资源；还会核对资源名是否符合 `<样式>_<key>[_v<版本号>]` 的规则、版本后缀不超过当前版本、没有遗留的旧图，以及 `package.json` 与 Manifest 的版本一致。
+构建过程校验 APK 签名与对齐。`python3 tools/validate_catalog.py` 严格检查两份图标包清单、图标数组、目录和图片的双向对应，检测重复组件及非法 XML。`python3 -m unittest tests.xml_validation_test tests.catalog_validation_test` 验证校验器的边界情况。`tools/verify_bundle.py` 也会执行这些清单检查，并检查图片数量、尺寸、不透明 RGB 格式、手动目录、自动映射，以及 APK 内图片资源；还会核对资源名是否符合 `<样式>_<key>[_v<版本号>]` 的规则、版本后缀不超过当前版本、没有遗留的旧图，以及 `package.json` 与 Manifest 的版本一致。
 
 独立测试应用验证主题发现、全部 152 张图片的跨应用读取与绘制、只读限制，以及选图结果返回。它不包含在正式 APK 中：
 

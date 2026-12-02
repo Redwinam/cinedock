@@ -13,7 +13,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +22,8 @@ import android.view.WindowManager;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.GridView;
+import android.widget.EditText;
+import java.util.Locale;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -31,11 +34,13 @@ import java.util.List;
 
 public final class MainActivity extends Activity {
     private static final int BG = 0xFF101722, INK = 0xFFF1F5FA, MUTED = 0xFFA8B6C8, DIM = 0xFF56657A, ACCENT = 0xFF54D6C6;
-    private List<Catalog.Entry> entries;
+    List<Catalog.Entry> entries;
+    private List<Catalog.Entry> allEntries;
     // The shown style follows from the layout tab and, for the layouts with wordmarks, the background.
-    private int layout, backdrop, style;
+    private int layout, backdrop;
+    int style;
     private boolean picking;
-    private GridView grid;
+    private GridView grid; private EditText search;
     private TextView subtitle;
     private Button help;
     private final Button[] tabs = new Button[Catalog.LAYOUTS];
@@ -48,7 +53,8 @@ public final class MainActivity extends Activity {
         picking = getCallingActivity() != null || Intent.ACTION_PICK.equals(action)
             || Intent.ACTION_GET_CONTENT.equals(action) || "org.adw.launcher.icons.ACTION_PICK_ICON".equals(action)
             || "com.novalauncher.THEME".equals(action);
-        entries = Catalog.load(this);
+        allEntries = Catalog.load(this);
+        entries = new ArrayList<>(allEntries);
         // "style" has held the layout tab since 1.0, so an upgrade keeps the picked layout.
         layout = Math.max(0, Math.min(Catalog.LAYOUTS - 1, getPreferences(MODE_PRIVATE).getInt("style", 0)));
         backdrop = Math.max(0, Math.min(Catalog.BACKDROPS.length - 1, getPreferences(MODE_PRIVATE).getInt("backdrop", 0)));
@@ -61,7 +67,7 @@ public final class MainActivity extends Activity {
         TextView title = text("映匣 · CineDock", 27, INK); title.setTypeface(null, Typeface.BOLD);
         heading.addView(title); subtitle = text("", 14, MUTED); heading.addView(subtitle);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        help = button("使用指南"); help.setOnClickListener(view -> showGuide());
+        help = button("使用指南"); help.setOnClickListener(view -> Guide.show(this));
         help.setId(View.generateViewId());
         header.addView(help, new LinearLayout.LayoutParams(dp(112), dp(48)));
         root.addView(header);
@@ -91,18 +97,33 @@ public final class MainActivity extends Activity {
             choices.addView(option, lp);
         }
         root.addView(choices);
+        search = new EditText(this);
+        search.setId(View.generateViewId()); search.setSingleLine(true); search.setHint("搜索图标");
+        search.setTextColor(INK); search.setHintTextColor(MUTED);
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                String query = s.toString().trim().toLowerCase(Locale.ROOT);
+                entries.clear();
+                for (Catalog.Entry entry : allEntries)
+                    if (entry.title.toLowerCase(Locale.ROOT).contains(query) || entry.key.toLowerCase(Locale.ROOT).contains(query)) entries.add(entry);
+                ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged(); grid.setSelection(0);
+            }
+            public void afterTextChanged(Editable s) {}
+        });
+        root.addView(search);
         grid = new GridView(this); grid.setNumColumns(4); grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setId(View.generateViewId());
         grid.setHorizontalSpacing(dp(14)); grid.setVerticalSpacing(dp(12));
         grid.setPadding(dp(3), dp(3), dp(3), dp(8)); grid.setClipToPadding(false);
         grid.setSelector(shape(0x1554D6C6, ACCENT, 3)); grid.setDrawSelectorOnTop(true);
-        grid.setAdapter(new IconsAdapter()); grid.setOnItemClickListener((parent, view, position, id) -> choose(entries.get(position)));
+        grid.setAdapter(new IconsAdapter(this)); grid.setOnItemClickListener((parent, view, position, id) -> IconSelection.choose(this, entries.get(position), style, picking));
         root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         TextView footer = text(picking ? "方向键选择 · 确定使用 · 返回取消" : "首次设置：请关闭 Projectivy 图标着色，详见右上角“使用指南”", 13, MUTED);
         footer.setPadding(0, dp(8), 0, 0); root.addView(footer);
-        for (Button choice : tabs) { choice.setNextFocusDownId(grid.getId()); choice.setNextFocusUpId(help.getId()); }
-        for (Button choice : backdrops) { choice.setNextFocusDownId(grid.getId()); choice.setNextFocusUpId(help.getId()); }
-        setContentView(root); refreshTabs();
+        for (Button choice : tabs) { choice.setNextFocusDownId(search.getId()); choice.setNextFocusUpId(help.getId()); }
+        for (Button choice : backdrops) { choice.setNextFocusDownId(search.getId()); choice.setNextFocusUpId(help.getId()); }
+        search.setNextFocusUpId(tabs[layout].getId()); search.setNextFocusDownId(grid.getId()); grid.setNextFocusUpId(search.getId()); setContentView(root); refreshTabs();
         tabs[layout].post(() -> tabs[layout].requestFocusFromTouch());
     }
     @Override protected void onSaveInstanceState(Bundle saved) {
@@ -116,6 +137,7 @@ public final class MainActivity extends Activity {
         backdrop = selected; getPreferences(MODE_PRIVATE).edit().putInt("backdrop", backdrop).apply();
         refreshTabs(); ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
     }
+    private void searchFocusUp() { search.setNextFocusUpId(tabs[layout].getId()); }
     private void refreshTabs() {
         boolean decorated = Catalog.decorated(layout);
         style = Catalog.style(layout, backdrop);
@@ -132,79 +154,10 @@ public final class MainActivity extends Activity {
             row.get(i).setNextFocusRightId(row.get(Math.min(row.size() - 1, i + 1)).getId());
         }
         help.setNextFocusDownId(row.get(row.size() - 1).getId());
-        grid.setNextFocusUpId(tabs[layout].getId());
+        searchFocusUp();
         subtitle.setText("19 个入口 · 152 张图标  /  " + Catalog.STYLES[style] + (picking ? " · 选择图标" : ""));
     }
-    private void choose(Catalog.Entry entry) {
-        int id = entry.resourceId(this, style);
-        if (id == 0) { Toast.makeText(this, "这张图标暂不可用", Toast.LENGTH_SHORT).show(); return; }
-        if (picking) {
-            Uri uri = Uri.parse("content://com.redwinam.cinedock.icons/icon/" + entry.resourceName(style));
-            Intent result = new Intent().setDataAndType(uri, "image/png")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            result.setClipData(ClipData.newRawUri(entry.title, uri));
-            // Projectivy/Candybar compatibility: this identifies the full-size packaged drawable.
-            result.putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE, Intent.ShortcutIconResource.fromContext(this, id));
-            // A bounded legacy bitmap keeps older icon pickers below Binder transaction limits.
-            BitmapFactory.Options options = new BitmapFactory.Options(); options.inSampleSize = 2;
-            Bitmap fallback = BitmapFactory.decodeResource(getResources(), id, options);
-            result.putExtra("icon", fallback);
-            setResult(RESULT_OK, result); finish();
-        } else {
-            ImageView preview = new ImageView(this); preview.setImageResource(id); preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            preview.setPadding(dp(20), dp(12), dp(20), dp(12)); preview.setAdjustViewBounds(true);
-            AlertDialog dialog = new AlertDialog.Builder(this).setTitle(entry.title + " · " + Catalog.STYLES[style])
-                .setView(preview).setMessage("在 Projectivy 长按对应卡片，选择“更改图标 → 从图标包 → 映匣 · CineDock”。")
-                .setPositiveButton("知道了", null).create();
-            dialog.show(); dialog.getWindow().setLayout(dp(620), dp(420));
-        }
-    }
-    private void showGuide() {
-        String message = "首次使用、换电视或重置后：先关闭着色\n"
-            + "① Projectivy 设置 → 外观 → 卡片 → 自定义图标着色（Custom icon tint）：在色板选择“×”取消着色，再确定。\n"
-            + "② 同页 → 聚焦卡片（Focused card）→ 颜色覆盖模式：选择“无／不覆盖（None）”。\n"
-            + "本套图标已含完整背景。额外着色会把标志、文字和背景涂成同一种颜色，看起来像空白；关闭后可恢复原色，已在索尼电视确认。\n\n"
-            + "单独换图标\n在 Projectivy Premium 中长按应用或 HDMI 卡片 → 更改图标 → 图标包 → 映匣。PS5、Switch、Xbox、Steam 分别在对应 HDMI 卡片上选择。\n\n"
-            + "样式与背景\n内置列表直接列出 152 张图片；a / b / c / d 分别是横向带字、上下带字、横版纯图标、方版纯图标，前三种适合横向卡片，方版适合方形卡片。带字的两种另有装饰背景：e / f 加一层淡淡的光晕，g / h 再加放大的品牌印记。\n\n"
-            + "批量应用与更新\n外观 → 卡片 → 图标包中选择映匣，默认使用横向带字。更新后重启 Projectivy；若仍显示旧图，重新选择对应图标。";
-        new AlertDialog.Builder(this).setTitle("让电视用上这套图标").setMessage(message)
-            .setPositiveButton("关闭", null).setNeutralButton("打开 Projectivy", (d, which) -> {
-                Intent launch = getPackageManager().getLaunchIntentForPackage("com.spocky.projengmenu");
-                if (launch == null) Toast.makeText(this, "请先安装 Projectivy Launcher", Toast.LENGTH_LONG).show();
-                else startActivity(launch);
-            }).show();
-    }
-    private class IconsAdapter extends BaseAdapter {
-        @Override public int getCount() { return entries.size(); }
-        @Override public Object getItem(int position) { return entries.get(position); }
-        @Override public long getItemId(int position) { return position; }
-        @Override public View getView(int position, View convert, ViewGroup parent) {
-            LinearLayout tile;
-            if (convert instanceof LinearLayout) tile = (LinearLayout) convert;
-            else {
-                tile = new LinearLayout(MainActivity.this); tile.setOrientation(LinearLayout.VERTICAL);
-                tile.setGravity(Gravity.CENTER); tile.setPadding(dp(9), dp(9), dp(9), dp(10));
-                tile.setBackground(shape(0xFF182433, 0xFF263547, 1));
-                ImageView image = new ImageView(MainActivity.this); image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                tile.addView(image, new LinearLayout.LayoutParams(-1, dp(122)));
-                TextView label = text("", 16, INK); label.setGravity(Gravity.CENTER); label.setSingleLine(true);
-                label.setEllipsize(TextUtils.TruncateAt.END); label.setPadding(0, dp(8), 0, 0);
-                tile.addView(label, new LinearLayout.LayoutParams(-1, -2));
-            }
-            Catalog.Entry entry = entries.get(position);
-            int cellWidth = (getResources().getDisplayMetrics().widthPixels - dp(64 + 42 + 6)) / 4;
-            int imageWidth = Math.max(dp(64), cellWidth - dp(18));
-            ViewGroup.LayoutParams imageLayout = tile.getChildAt(0).getLayoutParams();
-            imageLayout.height = style == 3 ? imageWidth : Math.round(imageWidth * 9f / 16f);
-            tile.getChildAt(0).setLayoutParams(imageLayout);
-            // Cards ship near their on-screen size; decode them whole so the preview stays smooth.
-            ((ImageView) tile.getChildAt(0)).setImageBitmap(BitmapFactory.decodeResource(getResources(), entry.resourceId(MainActivity.this, style)));
-            ((TextView) tile.getChildAt(1)).setText(entry.title);
-            tile.setContentDescription(entry.title + "，" + Catalog.STYLES[style]);
-            return tile;
-        }
-    }
-    private TextView text(String value, int size, int color) {
+    TextView text(String value, int size, int color) {
         TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color); return view;
     }
     private Button button(String label) {
@@ -219,9 +172,9 @@ public final class MainActivity extends Activity {
         background.addState(new int[]{}, shape(0xFF1C2A3B, 0xFF314257, 1));
         button.setBackground(background); return button;
     }
-    private GradientDrawable shape(int fill, int stroke, int width) {
+    GradientDrawable shape(int fill, int stroke, int width) {
         GradientDrawable drawable = new GradientDrawable(); drawable.setColor(fill); drawable.setCornerRadius(dp(12));
         drawable.setStroke(dp(width), stroke); return drawable;
     }
-    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

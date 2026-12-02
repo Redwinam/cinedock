@@ -7,14 +7,13 @@ import struct, zipfile, hashlib, json, re
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app/src/main'
 
-def read_xml(file):
-    """Parse XML strictly, including attribute escaping; never repair malformed input."""
-    try:
-        return ET.parse(file).getroot()
-    except ET.ParseError as error:
-        raise ValueError(f'Invalid XML in {file}: {error}') from error
+try:
+    from tools.validate_catalog import read_xml, validate
+except ModuleNotFoundError:
+    from validate_catalog import read_xml, validate
 
 def main():
+    validate(SOURCE)
     manifest = ET.parse(SOURCE / 'AndroidManifest.xml').getroot()
     version = manifest.get('{http://schemas.android.com/apk/res/android}versionName')
     assert json.loads((ROOT / 'package.json').read_text())['version'] == version, 'package.json and Manifest versions differ'
